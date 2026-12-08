@@ -12,4 +12,16 @@ namespace equip {
 		static void Register();
 	};
 
+    class crafting_handler : public RE::BSTEventSink<RE::TESContainerChangedEvent>, singleton<crafting_handler>
+    {
+    public:
+		virtual ~crafting_handler() = default;
+
+        RE::BSEventNotifyControl ProcessEvent(
+            const RE::TESContainerChangedEvent* a_event,
+            RE::BSTEventSource<RE::TESContainerChangedEvent>*) override;
+   
+		static void Register();
+    };
+
 }

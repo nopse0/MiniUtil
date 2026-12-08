@@ -13,6 +13,8 @@ namespace serialization {
                     std::uint32_t           a_outputStats,
                     const char* a_fileName)
                 {
+                    logger::info("save_blocker hook function called");
+
                     if (is_blocked()) {
                         logger::info("SaveImplHook: Saving was blocked");
                         // On screen notification
@@ -29,6 +31,7 @@ namespace serialization {
             };
 
             void install_hook() {
+                logger::info("save_blocker hook installed");
                 auto targetAddr = REL::Relocation<std::uintptr_t>{ RELOCATION_ID(34818, 35727) }.address();
                 detail::SaveImplHook::func = targetAddr;
 

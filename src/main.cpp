@@ -366,6 +366,7 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
 		console::RegisterFreezeTimeCommand();
 		if (SelfMadeEquipOnly) {
 			equip::equip_event_listener::Register();
+			equip::crafting_handler::Register();
 			logger::info("Installed equip_event_listener");
 		}
 		if (auto ui = RE::UI::GetSingleton()) {
