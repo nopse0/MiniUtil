@@ -29,29 +29,34 @@ namespace equip {
 		const RE::TESContainerChangedEvent* a_event,
 		RE::BSTEventSource<RE::TESContainerChangedEvent>*)
 	{
+		logger::info("crafting_handler::ProcessEvent entered");
 		if (!a_event) {
 			return RE::BSEventNotifyControl::kContinue;
 		}
 
 		// 1. Wurde das Item dem Spieler (0x14) aus dem Nichts (0x0) hinzugefügt?
 		if (a_event->newContainer != 0x14 || a_event->oldContainer != 0) {
+			logger::info("crafting_handler::ProcessEvent abort #1");
 			return RE::BSEventNotifyControl::kContinue;
 		}
 
 		// 2. Ist gerade das Crafting Menu (Schmiede, Gerbgestell, etc.) offen?
 		auto* ui = RE::UI::GetSingleton();
 		if (!ui || !ui->IsMenuOpen(RE::CraftingMenu::MENU_NAME)) {
+			logger::info("crafting_handler::ProcessEvent abort #2");
 			return RE::BSEventNotifyControl::kContinue;
 		}
 
 		auto* form = RE::TESForm::LookupByID(a_event->baseObj);
 		if (!form || (!form->Is(RE::FormType::Weapon) && !form->Is(RE::FormType::Armor))) {
+			logger::info("crafting_handler::ProcessEvent abort #3");
 			return RE::BSEventNotifyControl::kContinue;
 		}
 
 		auto* player = RE::PlayerCharacter::GetSingleton();
 		auto* invChanges = player ? player->GetInventoryChanges() : nullptr;
 		if (!invChanges || !invChanges->entryList) {
+			logger::info("crafting_handler::ProcessEvent abort #4");
 			return RE::BSEventNotifyControl::kContinue;
 		}
 
@@ -100,6 +105,7 @@ namespace equip {
 			//}
 
 			targetList->SetOwner(playerBase);
+			logger::info("crafting_handler::ProcessEvent owner was set");
 			break;
 		}
 
@@ -233,6 +239,68 @@ namespace equip {
 		return false;
 	}
 
+	void UnequipHandItems(RE::Actor* a_actor)
+	{
+		if (!a_actor) {
+			return;
+		}
+
+		auto* equipManager = RE::ActorEquipManager::GetSingleton();
+		if (!equipManager) {
+			return;
+		}
+
+		// 1. Exit weapon/magic drawn state immediately so bound idles don't get stuck in combat stance
+		if (a_actor->AsActorState() && a_actor->AsActorState()->IsWeaponDrawn()) {
+			//a_actor->DrawWeaponMagicHands(false);
+			//a_actor->NotifyAnimationGraph("Sheathe");
+			//a_actor->NotifyAnimationGraph("Unequip");
+
+			//SKSE::GetTaskInterface()->AddTask([actorHandle = a_actor->GetHandle()]() {
+			//	if (auto actorPtr = actorHandle.get()) {
+			//		if (actorPtr->AsActorState() && actorPtr->AsActorState()->IsWeaponDrawn()) {
+			//			actorPtr->DrawWeaponMagicHands(false);
+			//			actorPtr->NotifyAnimationGraph("Sheathe");
+			//		}
+			//	}
+			//	});
+
+			a_actor->SetGraphVariableBool("bEquipOk", false);
+			a_actor->SetGraphVariableInt("iRightHandEquipped", 0);
+			a_actor->SetGraphVariableInt("iLeftHandEquipped", 0);
+			a_actor->NotifyAnimationGraph("WeapForceEquip");
+			a_actor->NotifyAnimationGraph("Unequip");
+		}
+
+		// 2. Unequip Right & Left hand weapons, torches, staffs, or spells
+		for (bool isLeftHand : { false, true }) {
+			if (auto* handObj = a_actor->GetEquippedObject(isLeftHand)) {
+				if (auto* boundObj = handObj->As<RE::TESBoundObject>()) {
+					const auto* slot = isLeftHand
+						? RE::TESForm::LookupByID<RE::BGSEquipSlot>(0x00013F43)   // LeftHand
+						: RE::TESForm::LookupByID<RE::BGSEquipSlot>(0x00013F42);  // RightHand
+					equipManager->UnequipObject(a_actor, boundObj, nullptr, 1, slot, false, true, false, true);
+				}
+			}
+		}
+
+		// 3. Unequip worn Shield (Biped slot 39 / kShield)
+		const auto inv = a_actor->GetInventory([](RE::TESBoundObject& a_obj) {
+			return a_obj.IsArmor();
+			});
+
+		for (const auto& [obj, data] : inv) {
+			if (data.second && data.second->IsWorn()) {
+				if (auto* armor = obj->As<RE::TESObjectARMO>()) {
+					if (armor->HasPartOf(RE::BIPED_MODEL::BipedObjectSlot::kShield)) {
+						equipManager->UnequipObject(a_actor, obj, nullptr, 1, nullptr, false, true, false, true);
+					}
+				}
+			}
+		}
+	}
+
+
 	/*
 	RE::BSEventNotifyControl equip_event_listener::ProcessEvent(const RE::TESEquipEvent* a_event, RE::BSTEventSource<RE::TESEquipEvent>*)
 	{
@@ -260,10 +328,8 @@ namespace equip {
 			}
 			else if (boundObj->IsWeapon() || boundObj->IsArmor() || boundObj->Is(RE::FormType::AlchemyItem)) {
 
-				// Hier greift deine Heuristik! 
-				// ACHTUNG: Bei diesem Event müssen wir die ExtraData über das Inventar des Players holen,
-				// da das Event selbst leider keine ExtraDataList mitliefert:
 				bool isAllowed = false;
+				auto* playerBase = player->GetActorBase();
 				auto inventory = player->GetInventory();
 
 				for (const auto& [item, data] : inventory) {
@@ -272,28 +338,51 @@ namespace equip {
 
 					auto* entryData = data.second.get();
 
-					// 1. Check für die Alchemie (Tränke/Gifte) greift direkt über das Objekt (keine ExtraData nötig)
+					// 1. Check für die Alchemie (Tränke/Gifte)
 					if (boundObj->Is(RE::FormType::AlchemyItem)) {
 						std::uint32_t formID = boundObj->GetFormID();
 						if ((formID & 0xFF000000) == 0xFF000000) {
-							isAllowed = true; // Selbst gebrauter Trank (Runtime ID)
-						}
-					}
-
-					// 2. Check für Waffen und Rüstungen ohne ExtraDataList
-					if (entryData && !entryData->extraLists) {
-						// Kleidung ohne Rüstungswert immer zulassen, sofern ohne Basis Verzauberung (nur Spieler Verzauberungen zulässig)
-						auto* armor = boundObj->As<RE::TESObjectARMO>();
-						if (armor && armor->GetArmorRating() == 0 && armor->formEnchanting == nullptr) {
 							isAllowed = true;
 						}
 					}
 
-					// 2. Check für Waffen und Rüstungen über die ExtraDataList
-					if (entryData && entryData->extraLists) {
+					// 2. Check für Kleidung ohne Rüstungswert und ohne Basis-Verzauberung (gilt mit & ohne ExtraDataList)
+					if (auto* armor = boundObj->As<RE::TESObjectARMO>()) {
+						if (armor->GetArmorRating() == 0 && armor->formEnchanting == nullptr) {
+							isAllowed = true;
+						}
+					}
+
+					// 3. Check für Waffen und Rüstungen über die ExtraDataList
+					if (!isAllowed && entryData && entryData->extraLists) {
+						logger::info("[EquipCheck] Item '{}' ({:08X}) hat {} ExtraDataList(s)",
+							boundObj->GetName(), boundObj->GetFormID(), entryData->extraLists->size());
 
 						for (auto* extraList : *entryData->extraLists) {
 							if (!extraList) continue;
+
+							// Nur die ExtraDataList prüfen, die tatsächlich gerade getragen/angelegt wird!
+							if (!extraList->GetWorn()) {
+								logger::info("[EquipCheck]  -> ExtraDataList übersprungen (nicht GetWorn)");
+								continue;
+							}
+
+							// NEU: Selbst geschmiedet / hergestellt (ExtraOwnership == PlayerBase)
+							if (extraList->HasType(RE::ExtraDataType::kOwnership)) {
+								auto* owner = extraList->GetOwner();
+								logger::info("[EquipCheck]  -> kOwnership gefunden! Owner={:08X} (PlayerBase={:08X})",
+									owner ? owner->GetFormID() : 0,
+									playerBase ? playerBase->GetFormID() : 0);
+
+								if (owner && owner == playerBase) {
+									logger::info("[EquipCheck]  -> ERLAUBT via ExtraOwnership!");
+									isAllowed = true;
+									break;
+								}
+							}
+							else {
+								logger::info("[EquipCheck]  -> GetWorn()-ExtraDataList hat KEIN kOwnership");
+							}
 
 							// A) Schleifstein / Werktisch (Bereits erfolgreich getestet!)
 							if (extraList->HasType(RE::ExtraDataType::kHealth)) {
@@ -309,29 +398,7 @@ namespace equip {
 								auto* extraEnchant = extraList->GetByType<RE::ExtraEnchantment>();
 								if (extraEnchant && extraEnchant->enchantment) {
 									std::uint32_t enchantFormID = extraEnchant->enchantment->GetFormID();
-
-									// Wenn die Verzauberung selbst vom Spieler erstellt wurde, beginnt ihre ID mit 0xFF
 									if ((enchantFormID & 0xFF000000) == 0xFF000000) {
-										isAllowed = true;
-										break;
-									}
-								}
-							}
-							else {
-								// Kleidung ohne Rüstungswert immer zulassen, sofern ohne Basis Verzauberung (nur Spieler Verzauberungen zulässig)
-								auto* armor = boundObj->As<RE::TESObjectARMO>();
-								if (armor && armor->GetArmorRating() == 0 && armor->formEnchanting == nullptr) {
-									isAllowed = true;
-								}
-							}
-
-							// C) Frisch geschmiedet (Deine kTextDisplayData-Heuristik)
-							if (extraList->HasType(RE::ExtraDataType::kTextDisplayData)) {
-								auto* extraText = extraList->GetByType<RE::ExtraTextDisplayData>();
-								if (extraText) {
-									if (extraText->customNameLength > 0 ||
-										extraText->displayName == nullptr ||
-										std::strcmp(extraText->displayName.c_str(), boundObj->GetName()) == 0) {
 										isAllowed = true;
 										break;
 									}
@@ -339,22 +406,27 @@ namespace equip {
 							}
 						}
 					}
-					
-					// Check for Campfire or Hunterborn items based on Editor ID
-					logger::info("Checking for Campfire or Hunterborn item");
-					if (IsSurvivalModItem_ViaDataHandler(boundObj)) {
-						logger::info("Detected Campfire or Hunterborn item");
-						isAllowed = true;
+					else if (!isAllowed) {
+						logger::info("[EquipCheck] Item '{}' ({:08X}) hat KEINE ExtraDataList",
+							boundObj->GetName(), boundObj->GetFormID());
 					}
-					
-					break; // was item == boundObj, can stop loop
+
+					// 4. Check for Campfire or Hunterborn items based on Editor ID
+					if (!isAllowed) {
+						logger::info("Checking for Campfire or Hunterborn item");
+						if (IsSurvivalModItem_ViaDataHandler(boundObj)) {
+							logger::info("Detected Campfire or Hunterborn item");
+							isAllowed = true;
+						}
+					}
+
+					break;
 				}
 
 				// Wenn nicht erlaubt, ziehen wir es dem Spieler sofort wieder aus!
 				if (!isAllowed) {
 					auto* equipManager = RE::ActorEquipManager::GetSingleton();
 					if (equipManager) {
-						// Unequip-Befehl erzwingen
 						equipManager->UnequipObject(player, boundObj, nullptr, 1, nullptr, true, false, false, false);
 						RE::SendHUDMessage::ShowHUDMessage("You don't know how to use this!");
 					}
@@ -364,142 +436,6 @@ namespace equip {
 
 		return RE::BSEventNotifyControl::kContinue;
 	}
-	*/
-
-RE::BSEventNotifyControl equip_event_listener::ProcessEvent(const RE::TESEquipEvent* a_event, RE::BSTEventSource<RE::TESEquipEvent>*)
-{
-	logger::info("EquipEventListener called");
-	if (!a_event || !a_event->actor || !a_event->actor->IsPlayerRef()) {
-		return RE::BSEventNotifyControl::kContinue;
-	}
-
-	// a_event->equipped ist true, wenn das Item GERADE angelegt wurde
-	if (a_event->equipped) {
-		auto* player = RE::PlayerCharacter::GetSingleton();
-		release_assert(player);
-		auto* boundObj = RE::TESForm::LookupByID<RE::TESBoundObject>(a_event->baseObject);
-		if (!boundObj) return RE::BSEventNotifyControl::kContinue;
-
-		// Only allow ammo the player can craft itself
-		if (boundObj->IsAmmo()) {
-			if (!PlayerCanCraftAmmo(boundObj)) {
-				auto* equipManager = RE::ActorEquipManager::GetSingleton();
-				if (equipManager) {
-					equipManager->UnequipObject(player, boundObj, nullptr, 1, nullptr, true, false, false, false);
-					RE::SendHUDMessage::ShowHUDMessage("You are too unexperienced to use these ammo!");
-				}
-			}
-		}
-		else if (boundObj->IsWeapon() || boundObj->IsArmor() || boundObj->Is(RE::FormType::AlchemyItem)) {
-
-			bool isAllowed = false;
-			auto* playerBase = player->GetActorBase();
-			auto inventory = player->GetInventory();
-
-			for (const auto& [item, data] : inventory) {
-				if (item != boundObj)
-					continue;
-
-				auto* entryData = data.second.get();
-
-				// 1. Check für die Alchemie (Tränke/Gifte)
-				if (boundObj->Is(RE::FormType::AlchemyItem)) {
-					std::uint32_t formID = boundObj->GetFormID();
-					if ((formID & 0xFF000000) == 0xFF000000) {
-						isAllowed = true;
-					}
-				}
-
-				// 2. Check für Kleidung ohne Rüstungswert und ohne Basis-Verzauberung (gilt mit & ohne ExtraDataList)
-				if (auto* armor = boundObj->As<RE::TESObjectARMO>()) {
-					if (armor->GetArmorRating() == 0 && armor->formEnchanting == nullptr) {
-						isAllowed = true;
-					}
-				}
-
-				// 3. Check für Waffen und Rüstungen über die ExtraDataList
-				if (!isAllowed && entryData && entryData->extraLists) {
-					logger::info("[EquipCheck] Item '{}' ({:08X}) hat {} ExtraDataList(s)",
-						boundObj->GetName(), boundObj->GetFormID(), entryData->extraLists->size());
-
-					for (auto* extraList : *entryData->extraLists) {
-						if (!extraList) continue;
-
-						// Nur die ExtraDataList prüfen, die tatsächlich gerade getragen/angelegt wird!
-						if (!extraList->GetWorn()) {
-							logger::info("[EquipCheck]  -> ExtraDataList übersprungen (nicht GetWorn)");
-							continue;
-						}
-
-						// NEU: Selbst geschmiedet / hergestellt (ExtraOwnership == PlayerBase)
-						if (extraList->HasType(RE::ExtraDataType::kOwnership)) {
-							auto* owner = extraList->GetOwner();
-							logger::info("[EquipCheck]  -> kOwnership gefunden! Owner={:08X} (PlayerBase={:08X})",
-								owner ? owner->GetFormID() : 0,
-								playerBase ? playerBase->GetFormID() : 0);
-
-							if (owner && owner == playerBase) {
-								logger::info("[EquipCheck]  -> ERLAUBT via ExtraOwnership!");
-								isAllowed = true;
-								break;
-							}
-						}
-						else {
-							logger::info("[EquipCheck]  -> GetWorn()-ExtraDataList hat KEIN kOwnership");
-						}
-
-						// A) Schleifstein / Werktisch (Bereits erfolgreich getestet!)
-						if (extraList->HasType(RE::ExtraDataType::kHealth)) {
-							auto* extraHealth = extraList->GetByType<RE::ExtraHealth>();
-							if (extraHealth && extraHealth->health > 1.0f) {
-								isAllowed = true;
-								break;
-							}
-						}
-
-						// B) Arkaner Verzauberer (Spieler-Verzauberung)
-						if (extraList->HasType(RE::ExtraDataType::kEnchantment)) {
-							auto* extraEnchant = extraList->GetByType<RE::ExtraEnchantment>();
-							if (extraEnchant && extraEnchant->enchantment) {
-								std::uint32_t enchantFormID = extraEnchant->enchantment->GetFormID();
-								if ((enchantFormID & 0xFF000000) == 0xFF000000) {
-									isAllowed = true;
-									break;
-								}
-							}
-						}
-					}
-				}
-				else if (!isAllowed) {
-					logger::info("[EquipCheck] Item '{}' ({:08X}) hat KEINE ExtraDataList",
-						boundObj->GetName(), boundObj->GetFormID());
-				}
-
-				// 4. Check for Campfire or Hunterborn items based on Editor ID
-				if (!isAllowed) {
-					logger::info("Checking for Campfire or Hunterborn item");
-					if (IsSurvivalModItem_ViaDataHandler(boundObj)) {
-						logger::info("Detected Campfire or Hunterborn item");
-						isAllowed = true;
-					}
-				}
-
-				break;
-			}
-
-			// Wenn nicht erlaubt, ziehen wir es dem Spieler sofort wieder aus!
-			if (!isAllowed) {
-				auto* equipManager = RE::ActorEquipManager::GetSingleton();
-				if (equipManager) {
-					equipManager->UnequipObject(player, boundObj, nullptr, 1, nullptr, true, false, false, false);
-					RE::SendHUDMessage::ShowHUDMessage("You don't know how to use this!");
-				}
-			}
-		}
-	}
-
-	return RE::BSEventNotifyControl::kContinue;
-}
 
 
 
@@ -510,7 +446,7 @@ RE::BSEventNotifyControl equip_event_listener::ProcessEvent(const RE::TESEquipEv
 			scriptEventSourceHolder->AddEventSink<RE::TESEquipEvent>(&get_instance());
 		}
 	}
-
+	*/
 
 
 }

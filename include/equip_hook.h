@@ -1,7 +1,11 @@
 #pragma once
 
 namespace equip {
+	bool PlayerCanCraftAmmo(RE::TESBoundObject* a_ammo);
+	bool IsSurvivalModItem_ViaDataHandler(RE::TESForm* a_form);
+	void UnequipHandItems(RE::Actor* a_actor);
 
+	/*
 	class equip_event_listener : public RE::BSTEventSink<RE::TESEquipEvent>, singleton<equip_event_listener>
 	{
 	public:
@@ -11,6 +15,7 @@ namespace equip {
 
 		static void Register();
 	};
+	*/
 
     class crafting_handler : public RE::BSTEventSink<RE::TESContainerChangedEvent>, singleton<crafting_handler>
     {

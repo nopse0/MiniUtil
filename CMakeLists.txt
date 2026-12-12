@@ -55,6 +55,8 @@ set(sources ${sources}
     src/serialization.cpp
     src/equip_hook.cpp
     src/console.cpp
+    src/restraints.cpp
+    src/restraints_escape.cpp
     src/snippets.cpp
 )
 

@@ -15,4 +15,10 @@ namespace form_cache {
 
     // SLA
     inline RE::TESFaction* SLAArousalFaction = nullptr;
+
+    // DD
+    inline RE::BGSKeyword* g_zadLockable = nullptr;
+    inline RE::BGSKeyword* g_zadGag = nullptr;
+    inline RE::BGSKeyword* g_zadArmbinder = nullptr;
+    inline RE::BGSKeyword* g_zadYoke = nullptr;
 }

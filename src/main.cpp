@@ -12,6 +12,7 @@
 #include "skyrim_util.h"
 #include "console.h"
 #include "serialization.h"
+#include "restraints.h"
 #include "spdlog/sinks/sink.h"
 
 // Clean start, don't load data from save game (this is only guaranteed to work, if the player was in the idle state, when saving the game, otherwise
@@ -211,6 +212,13 @@ void InitializeForms() {
 
 	const char* sexLabAroused = "SexLabAroused.esm";
 	form_cache::SLAArousalFaction = dataHandler->LookupForm<RE::TESFaction>(0x0003FC36, sexLabAroused);
+
+	const char* ddAssets = "Devious Devices - Assets.esm";
+	form_cache::g_zadLockable = dataHandler->LookupForm<RE::BGSKeyword>(0x003894, ddAssets);
+	form_cache::g_zadGag = dataHandler->LookupForm<RE::BGSKeyword>(0x007EB8, ddAssets);
+	form_cache::g_zadArmbinder = dataHandler->LookupForm<RE::BGSKeyword>(0x00CA3A, ddAssets);
+	form_cache::g_zadYoke = dataHandler->LookupForm<RE::BGSKeyword>(0x02C531, ddAssets);
+
 }
 
 void InitializeSerialization(bool a_reset)
@@ -365,9 +373,9 @@ void OnSKSEMessage(SKSE::MessagingInterface::Message* a_msg)
 		main_loop::install();
 		console::RegisterFreezeTimeCommand();
 		if (SelfMadeEquipOnly) {
-			equip::equip_event_listener::Register();
+			//equip::equip_event_listener::Register();
 			equip::crafting_handler::Register();
-			logger::info("Installed equip_event_listener");
+			logger::info("Installed crafting_handler");
 		}
 		if (auto ui = RE::UI::GetSingleton()) {
 			ui->GetEventSource<RE::MenuOpenCloseEvent>()->AddEventSink(&MenuOpenCloseHook::get_instance());
@@ -479,6 +487,13 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface*
 		logger::info("SelfMadeEquipOnly = {}", SelfMadeEquipOnly);
 		ModTesting = ini.GetLongValue("Config", "ModTesting", 0);
 		logger::info("ModTesting = {}", ModTesting);
+
+		float& baseGain = restraints::escape_system::get_instance()._base_gain;
+		baseGain = ini.GetDoubleValue("Restraints", "EscapeBaseGain", (float)baseGain);
+		float& levelMult = restraints::escape_system::get_instance()._level_mult;
+		levelMult = ini.GetDoubleValue("Restraints", "EscapeLevelMult", (float)levelMult);
+		float& gainMult = restraints::escape_system::get_instance()._gain_mult;
+		gainMult = ini.GetDoubleValue("Restraints", "EscapeGainMult", (float)gainMult);
 	}
 	else
 		InitializeLogging(std::nullopt);
@@ -497,6 +512,8 @@ extern "C" __declspec(dllexport) bool SKSEPlugin_Load(const SKSE::LoadInterface*
 
 	// Memory for hooks
 	SKSE::AllocTrampoline(1400);
+
+	restraints::InstallHooks();
 
 	return true;
 }
